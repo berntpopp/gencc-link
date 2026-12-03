@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-03
+
+### Changed
+
+- Pin attested data release `data-gencc-1ee4befa8039c295` (GenCC export of 2026-11-29: 31,856 submissions, 6,145 genes, 8,445 diseases, 19 submitters; `gencc.sqlite.gz` sha256 `7f455a9f3374a3c908c4a33001e1c149a4e6798140169aaea91c722ffefc939e`).
+- Add `gencc_link/data/pool.py` to `container-release.json` `data.image_allowlist`.
+
+### Fixed
+
+- Deep-copy `TTLCache` values on read and write so callers cannot mutate cached response payloads.
+- Replace in-memory pair set loading in `find_assertions` with a correlated SQL `EXISTS` subquery against `submissions`, keeping SQL bind variables constant regardless of match-set size.
+- Introduce a bounded SQLite read-only connection pool (`gencc_link/data/pool.py`) and release pooled service resources cleanly on app lifespan shutdown.
+- Harden Docker/CI/conformance setup (pinned `python:3.14-slim` digest, explicit UID/GID `999` for `app`, `GENCC_LINK_ALLOWED_ORIGINS` in `docker-compose.npm.yml`, updated conformance suites).
+
 ## [0.13.1] - 2026-11-26
 
 ### Fixed
