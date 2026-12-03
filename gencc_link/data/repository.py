@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from gencc_link.data import find
+from gencc_link.data.pool import ReadOnlySqlitePool
 from gencc_link.data.queries import (
     assertion_from_row,
     disease_summary_from_row,
@@ -30,6 +32,9 @@ from gencc_link.models import (
     SubmissionRecord,
     SubmitterSummary,
 )
+
+if TYPE_CHECKING:
+    from contextlib import AbstractContextManager
 
 _OMIM_PREFIX = "OMIM:"
 _MONDO_PREFIX = "MONDO:"
@@ -58,29 +63,25 @@ class GenCCRepository:
             raise DataUnavailableError(
                 f"GenCC database not found at {self._path}. Build it first with `make data`."
             )
-        try:
-            self._conn = sqlite3.connect(
-                f"file:{self._path}?mode=ro",
-                uri=True,
-                check_same_thread=False,
-            )
-        except sqlite3.Error as exc:  # pragma: no cover - rare OS-level failure
-            raise DataUnavailableError(
-                f"Cannot open GenCC database at {self._path}: {exc}. Rebuild it with `make data`."
-            ) from exc
-        self._conn.row_factory = sqlite3.Row
+        self._pool = ReadOnlySqlitePool(self._path)
+        self._meta_cache: BuildMeta | None = None
+
+    def _connection(self) -> AbstractContextManager[sqlite3.Connection]:
+        return self._pool.connection()
+
+    @property
+    def _conn(self) -> sqlite3.Connection:
+        """Legacy read-only connection handle for callers/tests inspecting SQLite directly."""
+        return self._pool.compat_connection()
 
     # -- provenance --------------------------------------------------------------
 
     def get_meta(self) -> BuildMeta:
-        """Return build provenance from the ``meta`` table.
-
-        Raises:
-            DataUnavailableError: If the ``meta`` row is missing (the database
-                was not built or is corrupt).
-        """
+        """Return build provenance from the ``meta`` table (cached per repository)."""
+        if self._meta_cache is not None:
+            return self._meta_cache
         try:
-            row = self._conn.execute("SELECT * FROM meta WHERE id = 1").fetchone()
+            row = self._pool.fetchone("SELECT * FROM meta WHERE id = 1")
         except sqlite3.Error as exc:
             raise DataUnavailableError(
                 f"GenCC database at {self._path} is unreadable: {exc}. Rebuild it with `make data`."
@@ -90,7 +91,7 @@ class GenCCRepository:
                 f"GenCC database at {self._path} has no build metadata. "
                 "Rebuild it with `make data`."
             )
-        return BuildMeta(
+        meta = BuildMeta(
             schema_version=row["schema_version"],
             source_format=row["source_format"],
             source_url=row["source_url"],
@@ -104,6 +105,8 @@ class GenCCRepository:
             build_utc=row["build_utc"],
             build_duration_s=row["build_duration_s"],
         )
+        self._meta_cache = meta
+        return meta
 
     # -- genes -------------------------------------------------------------------
 
@@ -121,9 +124,9 @@ class GenCCRepository:
         """
         query = query.strip()
         if query.upper().startswith(_HGNC_PREFIX):
-            row = self._conn.execute(
+            row = self._pool.fetchone(
                 "SELECT * FROM genes WHERE gene_curie = ? COLLATE NOCASE", (query,)
-            ).fetchone()
+            )
             curies = [row["gene_curie"]] if row else []
         else:
             curies = self._gene_curies_for_text(query)
@@ -141,10 +144,10 @@ class GenCCRepository:
         ordered: list[str] = []
         seen: set[str] = set()
 
-        exact_rows = self._conn.execute(
+        exact_rows = self._pool.fetchall(
             "SELECT gene_curie FROM genes WHERE gene_symbol = ? COLLATE NOCASE",
             (query,),
-        ).fetchall()
+        )
         for row in exact_rows:
             curie = row["gene_curie"]
             if curie not in seen:
@@ -162,27 +165,26 @@ class GenCCRepository:
         match = sanitize_fts_query(query)
         if match is not None:
             try:
-                rows = self._conn.execute(
+                rows = self._pool.fetchall(
                     "SELECT f.gene_curie AS gene_curie FROM genes_fts f "
                     "JOIN genes g ON g.gene_curie = f.gene_curie "
                     "WHERE genes_fts MATCH ? ORDER BY rank",
                     (match,),
-                ).fetchall()
+                )
                 return [row["gene_curie"] for row in rows]
             except sqlite3.Error:
                 pass  # Fall through to LIKE on any FTS5 syntax error.
-        rows = self._conn.execute(
+        rows = self._pool.fetchall(
             "SELECT gene_curie FROM genes "
             "WHERE gene_symbol LIKE ? ESCAPE '\\' ORDER BY gene_symbol",
             (like_pattern(query),),
-        ).fetchall()
+        )
         return [row["gene_curie"] for row in rows]
 
     def _gene_summary(self, gene_curie: str) -> GeneSummary:
         """Load a single ``genes`` row and build a :class:`GeneSummary`."""
-        row = self._conn.execute(
-            "SELECT * FROM genes WHERE gene_curie = ?", (gene_curie,)
-        ).fetchone()
+        row = self._pool.fetchone("SELECT * FROM genes WHERE gene_curie = ?", (gene_curie,))
+        assert row is not None
         return gene_summary_from_row(row)
 
     def resolve_gene(self, identifier: str) -> GeneSummary | None:
@@ -200,23 +202,23 @@ class GenCCRepository:
         """
         identifier = identifier.strip()
         if identifier.upper().startswith(_HGNC_PREFIX):
-            row = self._conn.execute(
+            row = self._pool.fetchone(
                 "SELECT * FROM genes WHERE gene_curie = ? COLLATE NOCASE",
                 (identifier,),
-            ).fetchone()
+            )
         else:
-            row = self._conn.execute(
+            row = self._pool.fetchone(
                 "SELECT * FROM genes WHERE gene_symbol = ? COLLATE NOCASE",
                 (identifier,),
-            ).fetchone()
+            )
             if row is None:
                 # ponytail: unindexed scan (~4 ms on the 30k-row release, misses only);
                 # index submitted_as_hgnc_symbol if the export grows ~10x.
-                prev = self._conn.execute(
+                prev = self._pool.fetchall(
                     "SELECT DISTINCT gene_curie FROM submissions "
                     "WHERE submitted_as_hgnc_symbol = ? COLLATE NOCASE LIMIT 2",
                     (identifier,),
-                ).fetchall()
+                )
                 if len(prev) == 1:  # an ambiguous previous symbol is left to search
                     return self._gene_summary(prev[0]["gene_curie"])
         return gene_summary_from_row(row) if row else None
@@ -255,18 +257,18 @@ class GenCCRepository:
         with no direct hit, maps via ``submissions.disease_original_curie`` to
         the harmonized ``disease_curie``.
         """
-        row = self._conn.execute(
+        row = self._pool.fetchone(
             "SELECT disease_curie FROM diseases WHERE disease_curie = ? COLLATE NOCASE",
             (curie,),
-        ).fetchone()
+        )
         if row:
             return [row["disease_curie"]]
         if curie.upper().startswith(_OMIM_PREFIX):
-            rows = self._conn.execute(
+            rows = self._pool.fetchall(
                 "SELECT DISTINCT disease_curie FROM submissions "
                 "WHERE disease_original_curie = ? COLLATE NOCASE",
                 (curie,),
-            ).fetchall()
+            )
             return [r["disease_curie"] for r in rows]
         return []
 
@@ -275,27 +277,28 @@ class GenCCRepository:
         match = sanitize_fts_query(query)
         if match is not None:
             try:
-                rows = self._conn.execute(
+                rows = self._pool.fetchall(
                     "SELECT f.disease_curie AS disease_curie FROM diseases_fts f "
                     "JOIN diseases d ON d.disease_curie = f.disease_curie "
                     "WHERE diseases_fts MATCH ? ORDER BY rank",
                     (match,),
-                ).fetchall()
+                )
                 return [row["disease_curie"] for row in rows]
             except sqlite3.Error:
                 pass
-        rows = self._conn.execute(
+        rows = self._pool.fetchall(
             "SELECT disease_curie FROM diseases "
             "WHERE disease_title LIKE ? ESCAPE '\\' ORDER BY disease_title",
             (like_pattern(query),),
-        ).fetchall()
+        )
         return [row["disease_curie"] for row in rows]
 
     def _disease_summary(self, disease_curie: str) -> DiseaseSummary:
         """Load a single ``diseases`` row and build a :class:`DiseaseSummary`."""
-        row = self._conn.execute(
+        row = self._pool.fetchone(
             "SELECT * FROM diseases WHERE disease_curie = ?", (disease_curie,)
-        ).fetchone()
+        )
+        assert row is not None
         return disease_summary_from_row(row)
 
     def resolve_disease(self, identifier: str) -> DiseaseSummary | None:
@@ -313,10 +316,10 @@ class GenCCRepository:
         if upper.startswith(_MONDO_PREFIX) or upper.startswith(_OMIM_PREFIX):
             curies = self._disease_curies_for_curie(identifier)
             return self._disease_summary(curies[0]) if curies else None
-        row = self._conn.execute(
+        row = self._pool.fetchone(
             "SELECT * FROM diseases WHERE disease_title = ? COLLATE NOCASE",
             (identifier,),
-        ).fetchone()
+        )
         return disease_summary_from_row(row) if row else None
 
     # -- gene-disease assertions -------------------------------------------------
@@ -330,11 +333,11 @@ class GenCCRepository:
         Returns:
             Assertions ordered by consensus strength then disease title.
         """
-        rows = self._conn.execute(
+        rows = self._pool.fetchall(
             "SELECT * FROM gene_disease WHERE gene_curie = ? "
             "ORDER BY consensus_rank DESC, disease_title",
             (gene_curie,),
-        ).fetchall()
+        )
         return [assertion_from_row(row) for row in rows]
 
     def get_disease_gene_pairs(self, disease_curie: str) -> list[GeneDiseaseAssertion]:
@@ -346,11 +349,11 @@ class GenCCRepository:
         Returns:
             Assertions ordered by consensus strength then gene symbol.
         """
-        rows = self._conn.execute(
+        rows = self._pool.fetchall(
             "SELECT * FROM gene_disease WHERE disease_curie = ? "
             "ORDER BY consensus_rank DESC, gene_symbol",
             (disease_curie,),
-        ).fetchall()
+        )
         return [assertion_from_row(row) for row in rows]
 
     def get_gene_disease(self, gene_curie: str, disease_curie: str) -> GeneDiseaseAssertion | None:
@@ -363,10 +366,10 @@ class GenCCRepository:
         Returns:
             The matching assertion, or ``None`` if the pair has no submissions.
         """
-        row = self._conn.execute(
+        row = self._pool.fetchone(
             "SELECT * FROM gene_disease WHERE gene_curie = ? AND disease_curie = ?",
             (gene_curie, disease_curie),
-        ).fetchone()
+        )
         return assertion_from_row(row) if row else None
 
     def get_submissions(self, gene_curie: str, disease_curie: str) -> list[SubmissionRecord]:
@@ -379,11 +382,11 @@ class GenCCRepository:
         Returns:
             Submission records ordered strongest classification first.
         """
-        rows = self._conn.execute(
+        rows = self._pool.fetchall(
             "SELECT * FROM submissions WHERE gene_curie = ? AND disease_curie = ? "
             "ORDER BY classification_rank DESC",
             (gene_curie, disease_curie),
-        ).fetchall()
+        )
         return [submission_from_row(row) for row in rows]
 
     def find_assertions(
@@ -400,12 +403,10 @@ class GenCCRepository:
     ) -> tuple[list[GeneDiseaseAssertion], int, dict[tuple[str, str], list[dict[str, str | None]]]]:
         """Filter aggregated gene-disease assertions.
 
-        When ``classification``/``submitter``/``moi`` filters are present, the
-        matching ``(gene_curie, disease_curie)`` pairs are first found in the raw
-        ``submissions`` table; the ``gene_disease`` page is then fetched by
-        primary key with ``ORDER BY``/``LIMIT`` pushed into SQL, so cost is bounded
-        by page size rather than the size of the match set. ``matched`` is built
-        only for the returned page.
+        Submission-level filters (``classification``, ``submitter``, ``moi``) are
+        pushed into an ``EXISTS`` subquery against ``submissions`` so SQL bind
+        variables remain constant regardless of match-set size; ``matched`` is
+        built only for the returned page.
 
         Returns:
             A ``(page, total, matched_by_pair)`` tuple. ``total`` is the distinct
@@ -421,48 +422,33 @@ class GenCCRepository:
             gene_curie = resolved.gene_curie
 
         submission_filtered = bool(classification) or bool(submitter) or bool(moi)
-        pairs: set[tuple[str, str]] | None = None
-        if submission_filtered:
-            pairs = set(
-                find.matching_pairs(
-                    self._conn,
-                    gene_curie=gene_curie,
-                    disease_curie=disease,
-                    classification=classification,
-                    submitter=submitter,
-                    moi=moi,
+        with self._connection() as conn:
+            page_rows, total = find.gene_disease_page(
+                conn,
+                gene_curie=gene_curie,
+                disease_curie=disease,
+                classification=classification,
+                submitter=submitter,
+                moi=moi,
+                has_conflict=has_conflict,
+                limit=limit,
+                offset=offset,
+            )
+            matched: dict[tuple[str, str], list[dict[str, str | None]]] = {}
+            if submission_filtered and page_rows:
+                page_pairs = {(r["gene_curie"], r["disease_curie"]) for r in page_rows}
+                matched = find.matched_for_pairs(
+                    conn, page_pairs, classification=classification, submitter=submitter, moi=moi
                 )
-            )
-            if not pairs:
-                return [], 0, {}
-            # The pair set already encodes the gene/disease constraint.
-            gene_curie = None
-            disease = None
-
-        page_rows, total = find.gene_disease_page(
-            self._conn,
-            pairs=pairs,
-            gene_curie=gene_curie,
-            disease_curie=disease,
-            has_conflict=has_conflict,
-            limit=limit,
-            offset=offset,
-        )
-        matched: dict[tuple[str, str], list[dict[str, str | None]]] = {}
-        if submission_filtered:
-            page_pairs = {(r["gene_curie"], r["disease_curie"]) for r in page_rows}
-            matched = find.matched_for_pairs(
-                self._conn, page_pairs, classification=classification, submitter=submitter, moi=moi
-            )
         return [assertion_from_row(row) for row in page_rows], total, matched
 
     def distinct_moi(self) -> list[tuple[str, str | None]]:
         """Return distinct ``(moi_title, moi_curie)`` present in the submissions table."""
-        rows = self._conn.execute(
+        rows = self._pool.fetchall(
             "SELECT moi_title, MAX(moi_curie) AS curie FROM submissions "
             "WHERE moi_title IS NOT NULL AND moi_title != '' "
             "GROUP BY moi_title ORDER BY moi_title"
-        ).fetchall()
+        )
         return [(row["moi_title"], row["curie"]) for row in rows]
 
     # -- submitters --------------------------------------------------------------
@@ -473,7 +459,7 @@ class GenCCRepository:
         Returns:
             Submitters ordered by submission volume (descending).
         """
-        rows = self._conn.execute("SELECT * FROM submitters ORDER BY n_submissions DESC").fetchall()
+        rows = self._pool.fetchall("SELECT * FROM submitters ORDER BY n_submissions DESC")
         return [
             SubmitterSummary(
                 submitter_curie=row["submitter_curie"],
@@ -488,5 +474,5 @@ class GenCCRepository:
     # -- lifecycle ---------------------------------------------------------------
 
     def close(self) -> None:
-        """Release the underlying database connection."""
-        self._conn.close()
+        """Release all pooled database connections."""
+        self._pool.close()

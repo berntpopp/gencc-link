@@ -50,6 +50,9 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
     finally:
         if scheduler is not None:
             await scheduler.stop()
+        from gencc_link.mcp.service_adapters import reset_gencc_service
+
+        reset_gencc_service()
         logger.info("gencc-link shutting down")
 
 

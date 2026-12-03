@@ -5,16 +5,52 @@ the per-module line budget. Every function takes an open ``sqlite3`` connection;
 aggregation is already pre-computed by the ingest builder, so these only build
 WHERE clauses and read rows.
 
-The flow keeps cost bounded by *page size* rather than the size of the match
-set: resolve the matching ``(gene_curie, disease_curie)`` pairs in ``submissions``
-(``matching_pairs``), fetch one ordered ``gene_disease`` page by primary key with
-``LIMIT`` pushed into SQL (``gene_disease_page``), then build the ``matched``
-detail only for that page (``matched_for_pairs``).
+Submission-level filters (``classification``, ``submitter``, ``moi``) are pushed
+directly into an ``EXISTS`` correlated subquery against ``submissions``, keeping
+the SQL bind-variable count constant regardless of how many pairs match.
+``matched_for_pairs`` then builds the triggering-submission detail only for the
+returned page (bounded by page ``limit``).
 """
 
 from __future__ import annotations
 
 import sqlite3
+
+
+def _submission_clauses(
+    *,
+    prefix: str = "",
+    gene_curie: str | None = None,
+    disease_curie: str | None = None,
+    classification: list[str] | None = None,
+    submitter: list[str] | None = None,
+    moi: str | None = None,
+) -> tuple[list[str], list[object]]:
+    """Build ``submissions`` predicate clauses and bind params."""
+    clauses: list[str] = []
+    params: list[object] = []
+    if gene_curie is not None:
+        clauses.append(f"{prefix}gene_curie = ?")
+        params.append(gene_curie)
+    if disease_curie is not None:
+        clauses.append(f"{prefix}disease_curie = ?")
+        params.append(disease_curie)
+    if classification:
+        placeholders = ",".join("?" for _ in classification)
+        clauses.append(f"{prefix}classification_title IN ({placeholders})")
+        params.extend(classification)
+    if submitter:
+        placeholders = ",".join("?" for _ in submitter)
+        clauses.append(
+            f"({prefix}submitter_title IN ({placeholders}) "
+            f"OR {prefix}submitter_curie IN ({placeholders}))"
+        )
+        params.extend(submitter)
+        params.extend(submitter)
+    if moi:
+        clauses.append(f"{prefix}moi_title = ? COLLATE NOCASE")
+        params.append(moi)
+    return clauses, params
 
 
 def submission_where(
@@ -26,51 +62,15 @@ def submission_where(
     moi: str | None,
 ) -> tuple[str, list[object]]:
     """Build the ``submissions`` WHERE clause (leading `` WHERE ``) and its params."""
-    clauses: list[str] = []
-    params: list[object] = []
-    if gene_curie is not None:
-        clauses.append("gene_curie = ?")
-        params.append(gene_curie)
-    if disease_curie is not None:
-        clauses.append("disease_curie = ?")
-        params.append(disease_curie)
-    if classification:
-        placeholders = ",".join("?" for _ in classification)
-        clauses.append(f"classification_title IN ({placeholders})")
-        params.extend(classification)
-    if submitter:
-        placeholders = ",".join("?" for _ in submitter)
-        clauses.append(
-            f"(submitter_title IN ({placeholders}) OR submitter_curie IN ({placeholders}))"
-        )
-        params.extend(submitter)
-        params.extend(submitter)
-    if moi:
-        clauses.append("moi_title = ? COLLATE NOCASE")
-        params.append(moi)
-    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-    return where, params
-
-
-def matching_pairs(
-    conn: sqlite3.Connection,
-    *,
-    gene_curie: str | None,
-    disease_curie: str | None,
-    classification: list[str] | None,
-    submitter: list[str] | None,
-    moi: str | None,
-) -> list[tuple[str, str]]:
-    """Distinct ``(gene_curie, disease_curie)`` pairs matching the submission filters."""
-    where, params = submission_where(
+    clauses, params = _submission_clauses(
         gene_curie=gene_curie,
         disease_curie=disease_curie,
         classification=classification,
         submitter=submitter,
         moi=moi,
     )
-    sql = f"SELECT DISTINCT gene_curie, disease_curie FROM submissions{where}"
-    return [(row["gene_curie"], row["disease_curie"]) for row in conn.execute(sql, params)]
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    return where, params
 
 
 def matched_for_pairs(
@@ -120,47 +120,55 @@ def matched_for_pairs(
 def gene_disease_page(
     conn: sqlite3.Connection,
     *,
-    pairs: set[tuple[str, str]] | None,
     gene_curie: str | None,
     disease_curie: str | None,
+    classification: list[str] | None = None,
+    submitter: list[str] | None = None,
+    moi: str | None = None,
     has_conflict: bool | None,
     limit: int,
     offset: int,
 ) -> tuple[list[sqlite3.Row], int]:
     """Return one ordered ``gene_disease`` page plus the total match count.
 
-    ``pairs`` (when given) restricts rows to an explicit pair set via the
-    primary-key index; ``gene_curie``/``disease_curie``/``has_conflict`` apply
-    directly. ``ORDER BY``/``LIMIT``/``OFFSET`` are pushed into SQL so only the
-    page is materialised regardless of how many rows match.
+    Submission-level filters (``classification``, ``submitter``, ``moi``) are
+    evaluated via ``EXISTS (SELECT 1 FROM submissions s ...)`` so SQL bind
+    variables stay constant even when tens of thousands of pairs match.
     """
     clauses: list[str] = []
     params: list[object] = []
-    if pairs is not None:
-        if not pairs:
-            return [], 0
-        values = ",".join("(?,?)" for _ in pairs)
-        clauses.append(f"(gene_curie, disease_curie) IN (VALUES {values})")
-        params.extend(value for pair in pairs for value in pair)
     if gene_curie is not None:
-        clauses.append("gene_curie = ?")
+        clauses.append("gd.gene_curie = ?")
         params.append(gene_curie)
     if disease_curie is not None:
-        clauses.append("disease_curie = ?")
+        clauses.append("gd.disease_curie = ?")
         params.append(disease_curie)
     if has_conflict is not None:
-        clauses.append("has_conflict = ?")
+        clauses.append("gd.has_conflict = ?")
         params.append(1 if has_conflict else 0)
+
+    sub_clauses, sub_params = _submission_clauses(
+        prefix="s.",
+        classification=classification,
+        submitter=submitter,
+        moi=moi,
+    )
+    if sub_clauses:
+        sub_pred = " AND ".join(
+            [
+                "s.gene_curie = gd.gene_curie",
+                "s.disease_curie = gd.disease_curie",
+                *sub_clauses,
+            ]
+        )
+        clauses.append(f"EXISTS (SELECT 1 FROM submissions s WHERE {sub_pred})")
+        params.extend(sub_params)
+
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-    if pairs is not None and has_conflict is None:
-        # Every distinct submission pair has exactly one gene_disease row, so the
-        # total equals the pair count -- skip the COUNT query for this hot path.
-        total = len(pairs)
-    else:
-        total = int(conn.execute(f"SELECT COUNT(*) FROM gene_disease{where}", params).fetchone()[0])
+    total = int(conn.execute(f"SELECT COUNT(*) FROM gene_disease gd{where}", params).fetchone()[0])
     page = conn.execute(
-        f"SELECT * FROM gene_disease{where} "
-        "ORDER BY consensus_rank DESC, gene_symbol, disease_title LIMIT ? OFFSET ?",
+        f"SELECT gd.* FROM gene_disease gd{where} "
+        "ORDER BY gd.consensus_rank DESC, gd.gene_symbol, gd.disease_title LIMIT ? OFFSET ?",
         [*params, limit, offset],
     ).fetchall()
     return page, total

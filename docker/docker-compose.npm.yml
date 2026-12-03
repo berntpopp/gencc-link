@@ -67,6 +67,7 @@ services:
       - GENCC_LINK_LOG_FORMAT=json
       - GENCC_LINK_RELOAD=false
       - 'GENCC_LINK_ALLOWED_HOSTS=["localhost","127.0.0.1","::1","gencc-link.genefoundry.org"]'
+      - 'GENCC_LINK_ALLOWED_ORIGINS=["https://gencc-link.genefoundry.org"]'
       # Serve the release restored by gencc-data-init, read-only.
       - GENCC_LINK_DATA__DATA_DIR=/data
       - GENCC_LINK_DATA__DB_FILENAME=current/gencc.sqlite

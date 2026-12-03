@@ -339,15 +339,39 @@ class TestMeta:
 
 
 class TestCache:
-    def test_repeated_search_returns_same_object(self, service: GenCCService) -> None:
+    def test_repeated_search_returns_cached_copy(
+        self, service: GenCCService, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls = 0
+        orig = service._repo.search_genes
+
+        def counting(*args: object, **kwargs: object) -> object:
+            nonlocal calls
+            calls += 1
+            return orig(*args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(service._repo, "search_genes", counting)
         first = service.search_genes("SKI")
         second = service.search_genes("SKI")
-        assert first is second
+        assert calls == 1
+        assert first == second
+        assert first is not second
 
-    def test_disease_cache(self, service: GenCCService) -> None:
+    def test_disease_cache(self, service: GenCCService, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls = 0
+        orig = service._repo.search_diseases
+
+        def counting(*args: object, **kwargs: object) -> object:
+            nonlocal calls
+            calls += 1
+            return orig(*args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(service._repo, "search_diseases", counting)
         first = service.search_diseases("Fabry")
         second = service.search_diseases("Fabry")
-        assert first is second
+        assert calls == 1
+        assert first == second
+        assert first is not second
 
     def test_cache_disabled(self, repository) -> None:
         svc = GenCCService(repository, cache_size=0, cache_ttl=3600)

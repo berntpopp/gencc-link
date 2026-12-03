@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import time
 from typing import Any
 
@@ -24,11 +25,11 @@ class TTLCache:
         if expires_at < time.monotonic():
             self._store.pop(key, None)
             return None
-        return value
+        return copy.deepcopy(value)
 
     def put(self, key: str, value: dict[str, Any]) -> None:
         if self._maxsize <= 0:
             return
         if len(self._store) >= self._maxsize:
             self._store.pop(next(iter(self._store)), None)
-        self._store[key] = (time.monotonic() + self._ttl, value)
+        self._store[key] = (time.monotonic() + self._ttl, copy.deepcopy(value))
