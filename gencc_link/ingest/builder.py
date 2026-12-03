@@ -16,6 +16,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from genefoundry_core.sqlite_pool import finalize_readonly_db
+
 from gencc_link.constants import SCHEMA_VERSION, SUBMISSION_COLUMNS, classification_rank
 from gencc_link.data import load_schema_sql
 from gencc_link.exceptions import DataUnavailableError
@@ -111,6 +113,7 @@ def build_database(
             "build_duration_s": None if build_utc else duration,
         }
         _insert_meta(conn, meta_values)
+        finalize_readonly_db(conn)
         conn.commit()
     finally:
         conn.close()
