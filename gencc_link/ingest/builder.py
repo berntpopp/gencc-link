@@ -28,7 +28,12 @@ from gencc_link.ingest.aggregates import (
     build_genes,
     build_submitters,
 )
-from gencc_link.ingest.downloader import DownloadResult, download_export
+from gencc_link.ingest.downloader import (
+    DownloadResult,
+    _export_path,
+    download_export,
+    forget_validators,
+)
 from gencc_link.ingest.lock import build_lock
 from gencc_link.ingest.parser import iter_submissions
 from gencc_link.models.records import BuildMeta
@@ -223,12 +228,18 @@ def _build_from_result(
     """Build the database from a successful download result."""
     if result.path is None:
         raise DataUnavailableError("Download reported no local export file to build from.")
-    return build_database(
-        config,
-        tsv_path=result.path,
-        etag=result.etag,
-        last_modified=result.last_modified,
-    )
+    try:
+        return build_database(
+            config,
+            tsv_path=result.path,
+            etag=result.etag,
+            last_modified=result.last_modified,
+        )
+    except BaseException:
+        # Otherwise the next refresh gets a 304 for the export that never got built, and
+        # reports the old database as up to date until GenCC publishes again.
+        forget_validators(config)
+        raise
 
 
 def ensure_database(config: GenCCDataConfigModel) -> Path:
@@ -253,7 +264,7 @@ def ensure_database(config: GenCCDataConfigModel) -> Path:
         # waited for the lock.
         if config.db_path.exists():
             return config.db_path
-        result = download_export(config)
+        result = download_export(config, force=not _export_path(config).exists())
         _build_from_result(config, result)
     return config.db_path
 
@@ -272,7 +283,10 @@ def rebuild(config: GenCCDataConfigModel, *, force: bool) -> RebuildResult:
         A :class:`RebuildResult` describing whether a new build was written.
     """
     with build_lock(config.data_dir, timeout=config.build_lock_timeout):
-        result = download_export(config, force=force)
+        # With neither a database nor the export on disk, a 304 would leave nothing to build
+        # from, now and on every retry.
+        have_local = config.db_path.exists() or _export_path(config).exists()
+        result = download_export(config, force=force or not have_local)
         if result.not_modified and config.db_path.exists():
             return RebuildResult(meta=_read_meta(config.db_path), changed=False, not_modified=True)
         meta = _build_from_result(config, result)

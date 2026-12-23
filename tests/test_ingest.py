@@ -6,7 +6,9 @@ import sqlite3
 import tempfile
 from pathlib import Path
 
+import httpx
 import pytest
+import respx
 
 import gencc_link.ingest.builder as builder_mod
 from gencc_link.config import GenCCDataConfigModel
@@ -18,7 +20,7 @@ from gencc_link.ingest.builder import (
     ensure_database,
     rebuild,
 )
-from gencc_link.ingest.downloader import DownloadResult
+from gencc_link.ingest.downloader import EXPORT_FILENAME, DownloadResult
 from gencc_link.ingest.parser import iter_submissions, validate_header
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
@@ -230,3 +232,34 @@ class TestRebuild:
         monkeypatch.setattr(builder_mod, "download_export", fake_download)
         with pytest.raises(DataUnavailableError):
             rebuild(cfg, force=True)
+
+
+def test_a_failed_build_is_retried_by_the_next_refresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The validators of an export that never got built must not turn it into a 304."""
+    cfg = GenCCDataConfigModel(data_dir=tmp_path)
+    build_database(cfg, tsv_path=SAMPLE_TSV, etag='"old"', last_modified=None)
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        if request.headers.get("If-None-Match") == '"new"':
+            return httpx.Response(304)
+        return httpx.Response(200, content=SAMPLE_TSV.read_bytes(), headers={"ETag": '"new"'})
+
+    with respx.mock:
+        respx.get(url__startswith="https://thegencc.org/").mock(side_effect=serve)
+        with monkeypatch.context() as patch:
+            patch.setattr(builder_mod, "build_fts", _disk_full)
+            with pytest.raises(OSError, match="disk full"):
+                rebuild(cfg, force=False)
+        result = rebuild(cfg, force=False)
+        assert result.changed is True
+        assert result.meta.source_etag == '"new"'
+        # A deleted local export is downloaded again instead of failing on every 304.
+        (tmp_path / EXPORT_FILENAME).unlink()
+        cfg.db_path.unlink()
+        assert rebuild(cfg, force=False).changed is True
+
+
+def _disk_full(_conn: sqlite3.Connection) -> None:
+    raise OSError("disk full")

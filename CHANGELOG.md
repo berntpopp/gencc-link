@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.4] - 2026-12-23
+
+### Fixed
+
+- An OMIM id or disease title that covers several MONDO diseases (103 OMIM ids in the pinned release) returns `ambiguous_query` naming the candidates; it used to answer for one arbitrary disease and drop the others. In batches the item is listed in `unresolved` with reason `ambiguous`.
+- An `offset` beyond SQLite's integer range is an empty page instead of `internal`.
+- A failed or interrupted build no longer leaves the download validators behind, which made later refreshes report the old database as up to date; a missing local export is downloaded again.
+
+### Changed
+
+- Adopt `genefoundry-core` v0.2.1, refresh the dependency lock, and bump codeql-action to v4.39.7.
+
 ## [0.13.3] - 2026-12-03
 
 ### Changed
