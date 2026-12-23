@@ -205,6 +205,8 @@ def recovery_commands(
             cmd("get_gene_curations", gene_symbol=query_in),
             cmd("get_disease_curations", disease=query_in),
         ]
+    if error_code == "ambiguous_query" and _ok(_DISEASE_ID, disease_raw or query_raw):
+        return [cmd("search_diseases", query=disease_in or query_in)]
     if error_code == "invalid_input":
         if field == "submitter":
             return [cmd("list_submitters")]

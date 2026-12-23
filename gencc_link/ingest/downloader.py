@@ -111,6 +111,13 @@ def _write_cache(
     cache_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
+def forget_validators(config: GenCCDataConfigModel) -> None:
+    """Drop the cached validators so the next refresh transfers the export again."""
+    data = _load_cache_dict(config)
+    if data.pop(_export_url(config), None) is not None:
+        _cache_path(config).write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
 def _today_utc() -> str:
     """Current UTC calendar date as ``YYYY-MM-DD`` (the quota reset boundary)."""
     return datetime.now(UTC).strftime("%Y-%m-%d")

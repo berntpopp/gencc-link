@@ -23,7 +23,7 @@ from gencc_link.data.queries import (
     sanitize_fts_query,
     submission_from_row,
 )
-from gencc_link.exceptions import DataUnavailableError
+from gencc_link.exceptions import AmbiguousQueryError, DataUnavailableError
 from gencc_link.models import (
     BuildMeta,
     DiseaseSummary,
@@ -266,7 +266,7 @@ class GenCCRepository:
         if curie.upper().startswith(_OMIM_PREFIX):
             rows = self._pool.fetchall(
                 "SELECT DISTINCT disease_curie FROM submissions "
-                "WHERE disease_original_curie = ? COLLATE NOCASE",
+                "WHERE disease_original_curie = ? COLLATE NOCASE ORDER BY disease_curie",
                 (curie,),
             )
             return [r["disease_curie"] for r in rows]
@@ -310,17 +310,29 @@ class GenCCRepository:
 
         Returns:
             The matching :class:`DiseaseSummary`, or ``None`` if not found.
+
+        Raises:
+            AmbiguousQueryError: When an OMIM id or title covers several GenCC
+                diseases; picking one would silently drop the others' curations.
         """
         identifier = identifier.strip()
         upper = identifier.upper()
         if upper.startswith(_MONDO_PREFIX) or upper.startswith(_OMIM_PREFIX):
             curies = self._disease_curies_for_curie(identifier)
-            return self._disease_summary(curies[0]) if curies else None
-        row = self._pool.fetchone(
-            "SELECT * FROM diseases WHERE disease_title = ? COLLATE NOCASE",
-            (identifier,),
-        )
-        return disease_summary_from_row(row) if row else None
+        else:
+            rows = self._pool.fetchall(
+                "SELECT disease_curie FROM diseases WHERE disease_title = ? COLLATE NOCASE "
+                "ORDER BY disease_curie",
+                (identifier,),
+            )
+            curies = [row["disease_curie"] for row in rows]
+        if len(curies) > 1:
+            raise AmbiguousQueryError(
+                f"The disease matches {len(curies)} GenCC diseases ({', '.join(curies[:5])}); "
+                "re-run with one of these MONDO ids.",
+                candidates=curies,
+            )
+        return self._disease_summary(curies[0]) if curies else None
 
     # -- gene-disease assertions -------------------------------------------------
 

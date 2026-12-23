@@ -17,7 +17,7 @@ from gencc_link.models.enums import RESPONSE_MODES, ResponseMode
 from gencc_link.services import shaping
 from gencc_link.services.batch import batch_payload, dedupe_batch, split_unsupported_genes
 from gencc_link.services.cache import TTLCache
-from gencc_link.services.candidates import resolve_miss
+from gencc_link.services.candidates import lookup_disease, resolve_miss
 from gencc_link.services.cursor import decode_paged_cursor
 from gencc_link.services.filters import validate_find_filters
 
@@ -58,7 +58,7 @@ class GenCCService:
     def _validate_offset(offset: int) -> int:
         if offset < 0:
             raise InvalidInputError("offset must be >= 0.", field="offset")
-        return offset
+        return min(offset, 2**63 - 1)  # SQLite binds int64
 
     def _decode_cursor(self, cursor: str) -> dict[str, Any]:
         """Decode a page cursor, surfacing a stale/malformed cursor as invalid_input."""
@@ -336,9 +336,9 @@ class GenCCService:
         results: list[dict[str, Any]] = []
         unresolved: list[dict[str, str]] = []
         for disease in ordered:
-            summary = self._repo.resolve_disease(disease)
+            summary, reason = lookup_disease(self._repo, disease)
             if summary is None:
-                unresolved.append({"input": disease, "reason": "not_found"})
+                unresolved.append({"input": disease, "reason": reason})
                 continue
             pairs = self._repo.get_disease_gene_pairs(summary.disease_curie)
             total = len(pairs)

@@ -13,7 +13,8 @@ import re
 from typing import Any
 
 from gencc_link.data.base import GenCCRepositoryProtocol
-from gencc_link.exceptions import NotFoundError
+from gencc_link.exceptions import AmbiguousQueryError, NotFoundError
+from gencc_link.models import DiseaseSummary
 
 _WORD = re.compile(r"[a-z0-9]+")
 _MAX_CANDIDATES = 5
@@ -45,6 +46,17 @@ def miss_candidates(repo: GenCCRepositoryProtocol, query: str, kind: str) -> lis
         ]
     out.sort(key=lambda c: c["score"], reverse=True)
     return out[:_MAX_CANDIDATES]
+
+
+def lookup_disease(
+    repo: GenCCRepositoryProtocol, identifier: str
+) -> tuple[DiseaseSummary | None, str]:
+    """``(summary, "")`` or ``(None, reason)``: one ambiguous item never fails the batch."""
+    try:
+        summary = repo.resolve_disease(identifier)
+    except AmbiguousQueryError:
+        return None, "ambiguous"
+    return summary, "" if summary else "not_found"
 
 
 def resolve_miss(repo: GenCCRepositoryProtocol, query: str, kind: str) -> NotFoundError:

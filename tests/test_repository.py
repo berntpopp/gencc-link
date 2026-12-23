@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import shutil
+import sqlite3
+from collections.abc import Iterator
+from pathlib import Path
+
 import pytest
 
 from gencc_link.data.repository import GenCCRepository
-from gencc_link.exceptions import DataUnavailableError
+from gencc_link.exceptions import AmbiguousQueryError, DataUnavailableError
+from gencc_link.mcp.next_commands import recovery_commands
 from gencc_link.models import (
     BuildMeta,
     DiseaseSummary,
@@ -15,6 +21,7 @@ from gencc_link.models import (
     SubmitterAssertion,
     SubmitterSummary,
 )
+from gencc_link.services.gencc_service import GenCCService
 
 
 class TestConstruction:
@@ -304,3 +311,60 @@ class TestSubmitters:
 def test_close_is_idempotent(built_db_path) -> None:
     repo = GenCCRepository(built_db_path)
     repo.close()
+
+
+@pytest.fixture
+def ambiguous_repository(built_db_path: Path, tmp_path: Path) -> Iterator[GenCCRepository]:
+    """The sample index with one OMIM id and one title spanning two MONDO diseases each."""
+    db = tmp_path / "ambiguous.sqlite"
+    shutil.copy(built_db_path, db)
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "UPDATE submissions SET disease_original_curie = 'OMIM:182212' "
+        "WHERE disease_curie = 'MONDO:0010526'"
+    )
+    conn.execute(
+        "UPDATE diseases SET disease_title = 'Fabry disease' WHERE disease_curie = 'MONDO:0008426'"
+    )
+    conn.commit()
+    conn.close()
+    repo = GenCCRepository(db)
+    yield repo
+    repo.close()
+
+
+class TestAmbiguousDisease:
+    """An OMIM id or title covering several GenCC diseases must not silently pick one."""
+
+    @pytest.mark.parametrize("identifier", ["OMIM:182212", "fabry disease"])
+    def test_resolve_names_every_candidate(
+        self, ambiguous_repository: GenCCRepository, identifier: str
+    ) -> None:
+        with pytest.raises(AmbiguousQueryError) as err:
+            ambiguous_repository.resolve_disease(identifier)
+        assert err.value.candidates == ["MONDO:0008426", "MONDO:0010526"]
+        assert "MONDO:0010526" in str(err.value)
+
+    def test_one_ambiguous_item_does_not_fail_a_batch(
+        self, ambiguous_repository: GenCCRepository
+    ) -> None:
+        out = GenCCService(ambiguous_repository).get_diseases_curations(
+            ["OMIM:182212", "MONDO:0008426"]
+        )
+        assert out["count"] == 1
+        assert out["unresolved"] == [{"input": "OMIM:182212", "reason": "ambiguous"}]
+
+    def test_recovery_step_lists_the_candidates(self) -> None:
+        for tool, args in (
+            ("get_disease_curations", {"disease": "OMIM:182212"}),
+            ("resolve_identifier", {"query": "OMIM:182212", "kind": "auto"}),
+        ):
+            assert recovery_commands(tool, "ambiguous_query", args, None) == [
+                {"tool": "search_diseases", "arguments": {"query": "OMIM:182212"}}
+            ]
+
+
+def test_an_offset_beyond_int64_is_an_empty_page(service: GenCCService) -> None:
+    out = service.find_curations(offset=10**20)
+    assert out["results"] == []
+    assert out["total"] > 0
