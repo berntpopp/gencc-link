@@ -7,14 +7,14 @@
 # gtex-link / clingen-link pattern.
 #
 #   docker compose -f docker/docker-compose.npm.yml --env-file .env.docker up -d --build
-name: gencc-link-npm
+name: gencc-link
 
 services:
   # Restores the pinned, digest-verified GenCC data release (a `data-gencc-*`
   # GitHub release of this repo) into the volume and exits; only the private
   # stack network, no proxy network. No thegencc.org download at boot.
   gencc-data-init:
-    image: ${GENCC_LINK_IMAGE:?Set GENCC_LINK_IMAGE to ghcr.io/berntpopp/gencc-link@sha256:<digest>}
+    image: ${GF_IMAGE:-${GENCC_LINK_IMAGE}}
     pull_policy: missing
     command: ["gencc-link-data", "materialize-data"]
     environment:
@@ -49,9 +49,9 @@ services:
   gencc_link:
     # Deploy pulls the released, attested image; it never builds from source.
     # Pin a digest, not a tag: there is no `latest`, and only a digest is immutable.
-    image: ${GENCC_LINK_IMAGE:?Set GENCC_LINK_IMAGE to ghcr.io/berntpopp/gencc-link@sha256:<digest>}
+    image: ${GF_IMAGE:-${GENCC_LINK_IMAGE}}
     pull_policy: missing
-    container_name: gencc-link-npm
+    container_name: gencc-link
     depends_on:
       gencc-data-init:
         condition: service_completed_successfully
@@ -121,12 +121,16 @@ services:
 
 volumes:
   gencc-data:
+    name: "${GF_DATA_VOLUME:-gencc-data-data-gencc-d6a5392d2700f14d}"
     driver: local
 
 networks:
   gencc_link_internal_net:
     driver: bridge
     name: gencc_link_internal_net
+    ipam:
+      config:
+        - subnet: ${GF_INTERNAL_SUBNET:-10.251.2.0/28}
   npm_proxy_network:
     external: true
     name: ${NPM_SHARED_NETWORK_NAME:-npm_default}
