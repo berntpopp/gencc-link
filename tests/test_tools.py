@@ -392,14 +392,36 @@ class TestEvalHardening:
         assert sc["result"]["tool_defaults"]["get_gene_disease_assertion"] == "standard"
         assert sc["result"]["tool_defaults"]["search_genes"] == "compact"
         cs = sc["result"]["conflict_semantics"]
-        assert set(cs["supporting"]) == {"Definitive", "Strong", "Moderate"}
+        assert set(cs["supporting"]) == {
+            "Definitive",
+            "Strong",
+            "Moderate",
+            "Supportive",
+            "Limited",
+        }
         assert "No Known Disease Relationship" in cs["against"]
-        assert "Animal Model Only" in cs["excluded"]
+        assert cs["excluded"] == ["Animal Model Only"]
         codes = {e["code"]: e for e in sc["result"]["error_codes"]}
         assert codes["internal"]["operational_only"] is True
         assert codes["invalid_input"]["operational_only"] is False
         assert sc["result"]["error_codes_list"]  # back-compat flat list retained
         assert "ambiguous_query_example" in sc["result"]
+
+    async def test_tool_descriptions_define_conflict_semantics(self, mcp_client) -> None:
+        tools = {t.name: t for t in await mcp_client.list_tools()}
+        for name in (
+            "get_gene_curations",
+            "get_genes_curations",
+            "get_disease_curations",
+            "get_diseases_curations",
+            "get_gene_disease_assertion",
+        ):
+            desc = tools[name].description or ""
+            assert "Limited" in desc and "Disputed" in desc, (
+                f"{name} description must define what counts as a conflict"
+            )
+        hc_desc = tools["find_curations"].input_schema["properties"]["has_conflict"]["description"]
+        assert "Limited" in hc_desc and "Disputed" in hc_desc
 
     async def test_capabilities_documents_field_errors_and_cursor(self, mcp_client) -> None:
         result = await mcp_client.call_tool("get_server_capabilities", {})

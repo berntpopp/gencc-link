@@ -123,7 +123,10 @@ def register_assertion_tools(mcp: FastMCP) -> None:
         description=(
             "Deep dive on one gene-disease pair: every submitter's classification, "
             "mode of inheritance, evidence report URL, criteria URL, PMIDs, and "
-            "dates, plus the consensus classification and conflict analysis. "
+            "dates, plus strongest/min classification and has_conflict (true when a "
+            "supporting classification — Definitive/Strong/Moderate/Supportive/"
+            "Limited — and an against classification — Disputed/Refuted/No Known "
+            "Disease Relationship — coexist; Animal Model Only excluded). "
             "Identify the gene with gene_symbol (an approved symbol OR an HGNC CURIE) "
             "and the disease via MONDO/OMIM CURIE or title. response_mode=full adds, "
             "alongside the harmonized submitters[], a raw-extras submissions[] array "
@@ -238,7 +241,12 @@ def register_assertion_tools(mcp: FastMCP) -> None:
         has_conflict: Annotated[
             bool | None,
             Field(
-                description="Keep only pairs with (true) or without (false) a submitter conflict."
+                description=(
+                    "Keep only pairs with (true) or without (false) a submitter conflict: "
+                    "at least one supporting (Definitive/Strong/Moderate/Supportive/Limited) "
+                    "and one against (Disputed Evidence/Refuted Evidence/No Known Disease "
+                    "Relationship) assertion; Animal Model Only excluded."
+                )
             ),
         ] = None,
         response_mode: _MODE = "compact",

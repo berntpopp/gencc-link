@@ -129,11 +129,11 @@ list rows (the gene in `get_gene_curations`, the disease in
 ## Conflict reading
 
 `has_conflict = true` means at least one submitter asserts supporting evidence
-(Definitive / Strong / Moderate) while another asserts against
-(Disputed / Refuted / No Known Disease Relationship) for the same pair. When you
-see a conflict, fetch `get_gene_disease_assertion` and report the per-submitter
-split rather than only the consensus. `Animal Model Only` does not create a
-conflict.
+(Definitive / Strong / Moderate / Supportive / Limited) while another asserts against
+(Disputed Evidence / Refuted Evidence / No Known Disease Relationship) for the same
+pair. When you see a conflict, fetch `get_gene_disease_assertion` and report the
+per-submitter split rather than only the consensus. `Animal Model Only` does not
+create a conflict.
 
 ## Citation contract
 

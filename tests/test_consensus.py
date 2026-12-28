@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
-from gencc_link.constants import UNKNOWN_CLASSIFICATION_RANK, classification_rank
+import pytest
+
+from gencc_link.constants import (
+    AGAINST_CLASSIFICATIONS,
+    SUPPORTING_CLASSIFICATIONS,
+    UNKNOWN_CLASSIFICATION_RANK,
+    classification_rank,
+)
 from gencc_link.services.consensus import (
     Aggregate,
     aggregate_gene_disease,
@@ -154,3 +161,49 @@ class TestAggregateGeneDisease:
         # The None classification contributes no rank; Definitive wins.
         assert agg.consensus_classification == "Definitive"
         assert agg.min_classification == "Definitive"
+
+    def test_conflict_limited_vs_disputed_fbn1_shprintzen_goldberg(self) -> None:
+        """Issue #133: FBN1 / MONDO:0008426 (Limited + Disputed Evidence) is a conflict."""
+        rows = [
+            _row("Limited", "GENCC:1"),
+            _row("Disputed Evidence", "GENCC:2"),
+        ]
+        agg = aggregate_gene_disease(rows)
+        assert agg.has_conflict is True
+        assert agg.consensus_classification == "Limited"
+        assert agg.min_classification == "Disputed Evidence"
+
+    @pytest.mark.parametrize(
+        "supporting",
+        ["Definitive", "Strong", "Moderate", "Supportive", "Limited"],
+    )
+    @pytest.mark.parametrize(
+        "against",
+        ["Disputed Evidence", "Refuted Evidence", "No Known Disease Relationship"],
+    )
+    def test_every_supporting_against_pair_conflicts(self, supporting: str, against: str) -> None:
+        assert supporting in SUPPORTING_CLASSIFICATIONS
+        assert against in AGAINST_CLASSIFICATIONS
+        agg = aggregate_gene_disease([_row(supporting, "GENCC:1"), _row(against, "GENCC:2")])
+        assert agg.has_conflict is True
+        assert agg.consensus_classification == supporting
+        assert agg.min_classification == against
+
+    @pytest.mark.parametrize(
+        ("first", "second"),
+        [
+            ("Definitive", "Limited"),
+            ("Supportive", "Limited"),
+            ("Disputed Evidence", "Refuted Evidence"),
+            ("Disputed Evidence", "No Known Disease Relationship"),
+            ("Definitive", "Animal Model Only"),
+            ("Limited", "Animal Model Only"),
+            ("Animal Model Only", "Disputed Evidence"),
+            ("Animal Model Only", "Refuted Evidence"),
+            (None, "Limited"),
+            (None, "Disputed Evidence"),
+        ],
+    )
+    def test_non_conflicting_pairs(self, first: str | None, second: str) -> None:
+        agg = aggregate_gene_disease([_row(first, "GENCC:1"), _row(second, "GENCC:2")])
+        assert agg.has_conflict is False

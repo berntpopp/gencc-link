@@ -164,9 +164,11 @@ def _static_surface() -> dict[str, Any]:
                 for t in CLASSIFICATION_ORDER
                 if t not in SUPPORTING_CLASSIFICATIONS and t not in AGAINST_CLASSIFICATIONS
             ],
-            "rule": "has_conflict is true when at least one supporting and one against "
-            "classification coexist for a pair; excluded tiers (Supportive, Limited, "
-            "Animal Model Only) never trigger it.",
+            "rule": "has_conflict is true when at least one supporting "
+            "(Definitive, Strong, Moderate, Supportive, Limited) and one against "
+            "(Disputed Evidence, Refuted Evidence, No Known Disease Relationship) "
+            "classification coexist for a pair; Animal Model Only is excluded and "
+            "never triggers it.",
         },
         "ambiguous_query_example": {
             "trigger": "resolve_identifier(query=X, kind='auto') where X is, "

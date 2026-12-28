@@ -109,11 +109,14 @@ def register_disease_tools(mcp: FastMCP) -> None:
         tags={"disease"},
         description=(
             "Single-disease lookup: returns all genes asserted for ONE disease (one "
-            "MONDO/OMIM id or title), each with a consensus classification across "
-            "submitters and a conflict flag. For several diseases in one call use "
-            "get_diseases_curations (plural). Widen response_mode for the "
-            "per-submitter breakdown. Page via the release-bound truncated.next_cursor "
-            "(surfaced as _meta.next_commands[0])."
+            "MONDO/OMIM id or title), each with strongest_classification, "
+            "min_classification, submitter_titles, and has_conflict. has_conflict is "
+            "true when a supporting (Definitive/Strong/Moderate/Supportive/Limited) "
+            "and an against (Disputed/Refuted/No Known Disease Relationship) "
+            "classification coexist for a pair (Animal Model Only excluded). For "
+            "several diseases in one call use get_diseases_curations (plural). Widen "
+            "response_mode for the per-submitter breakdown. Page via the "
+            "release-bound truncated.next_cursor (surfaced as _meta.next_commands[0])."
         ),
     )
     async def get_disease_curations(
@@ -155,10 +158,13 @@ def register_disease_tools(mcp: FastMCP) -> None:
         output_schema=None,
         tags={"disease", "batch"},
         description=(
-            "Multi-disease batch: returns the asserted genes (consensus "
-            "classification + conflict flag) for a LIST of up to 20 disease ids or "
+            "Multi-disease batch: returns the asserted genes (strongest/min "
+            "classification + has_conflict) for a LIST of up to 20 disease ids or "
             "titles in one call; for a single disease use get_disease_curations "
-            "(singular). "
+            "(singular). has_conflict is true when a supporting "
+            "(Definitive/Strong/Moderate/Supportive/Limited) and an against "
+            "(Disputed/Refuted/No Known Disease Relationship) classification coexist "
+            "for a pair (Animal Model Only excluded). "
             "Unresolvable inputs come back in `unresolved` and the call still "
             "succeeds. Each result block mirrors get_disease_curations (disease "
             "summary + consensus genes). Use limit_per_disease to cap genes per "

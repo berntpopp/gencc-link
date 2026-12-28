@@ -171,8 +171,8 @@ For each gene-disease pair:
   to consumers under this name; the underlying `gene_disease` DB column is still
   named `consensus_classification`.
 - **`has_conflict`** = `true` when at least one submitter asserts a *supporting*
-  classification (Definitive / Strong / Moderate) **and** at least one other
-  submitter asserts an *against* classification (Disputed Evidence /
+  classification (Definitive / Strong / Moderate / Supportive / Limited) **and** at
+  least one other submitter asserts an *against* classification (Disputed Evidence /
   Refuted Evidence / No Known Disease Relationship). `Animal Model Only` is
   excluded from both sides — it is weak/orthogonal evidence, not a contradiction.
 

@@ -368,3 +368,174 @@ def test_an_offset_beyond_int64_is_an_empty_page(service: GenCCService) -> None:
     out = service.find_curations(offset=10**20)
     assert out["results"] == []
     assert out["total"] > 0
+
+
+class TestLimitedVsDisputedConflict:
+    """Issue #133: Limited + Disputed Evidence (FBN1 / MONDO:0008426) is a conflict."""
+
+    def _build_fbn1_db(self, tmp_path: Path) -> Path:
+        from gencc_link.config import GenCCDataConfigModel
+        from gencc_link.constants import SUBMISSION_COLUMNS
+        from gencc_link.ingest.builder import build_database
+
+        header = "\t".join(SUBMISSION_COLUMNS)
+
+        def row(
+            sgc_id: str,
+            disease_curie: str,
+            disease_title: str,
+            classification: str,
+            submitter_curie: str,
+            submitter_title: str,
+        ) -> str:
+            values = dict.fromkeys(SUBMISSION_COLUMNS, "")
+            values.update(
+                {
+                    "sgc_id": sgc_id,
+                    "version_number": "1",
+                    "gene_curie": "HGNC:3603",
+                    "gene_symbol": "FBN1",
+                    "disease_curie": disease_curie,
+                    "disease_title": disease_title,
+                    "classification_title": classification,
+                    "moi_title": "Autosomal dominant",
+                    "submitter_curie": submitter_curie,
+                    "submitter_title": submitter_title,
+                    "submitted_as_date": "2024-01-01",
+                    "submitted_run_date": "2026-11-08",
+                }
+            )
+            return "\t".join(values[col] for col in SUBMISSION_COLUMNS)
+
+        tsv = tmp_path / "fbn1.tsv"
+        tsv.write_text(
+            "\n".join(
+                [
+                    header,
+                    row(
+                        "SGC-FBN1-1",
+                        "MONDO:0007947",
+                        "Marfan syndrome",
+                        "Definitive",
+                        "GENCC:000101",
+                        "Ambry Genetics",
+                    ),
+                    row(
+                        "SGC-FBN1-2",
+                        "MONDO:0008426",
+                        "Shprintzen-Goldberg syndrome",
+                        "Limited",
+                        "GENCC:000101",
+                        "Ambry Genetics",
+                    ),
+                    row(
+                        "SGC-FBN1-3",
+                        "MONDO:0008426",
+                        "Shprintzen-Goldberg syndrome",
+                        "Disputed Evidence",
+                        "GENCC:000102",
+                        "ClinGen",
+                    ),
+                    row(
+                        "SGC-FBN1-4",
+                        "MONDO:0099998",
+                        "animal only disorder",
+                        "Limited",
+                        "GENCC:000101",
+                        "Ambry Genetics",
+                    ),
+                    row(
+                        "SGC-FBN1-5",
+                        "MONDO:0099998",
+                        "animal only disorder",
+                        "Animal Model Only",
+                        "GENCC:000111",
+                        "Orphanet",
+                    ),
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        cfg = GenCCDataConfigModel(data_dir=tmp_path, db_filename="fbn1.sqlite")
+        build_database(cfg, tsv_path=tsv, etag=None, last_modified=None)
+        return cfg.db_path
+
+    def test_fbn1_shprintzen_goldberg_flagged_on_fresh_build(self, tmp_path: Path) -> None:
+        db = self._build_fbn1_db(tmp_path)
+        repo = GenCCRepository(db)
+        try:
+            svc = GenCCService(repo)
+            out = svc.get_gene_curations("FBN1")
+            assert out["gene"]["has_conflict"] is True
+            assert "conflicting assertions" in out["headline"]
+
+            by_disease = {d["disease_curie"]: d for d in out["diseases"]}
+            sgs = by_disease["MONDO:0008426"]
+            assert sgs["has_conflict"] is True
+            assert sgs["strongest_classification"] == "Limited"
+            assert sgs["min_classification"] == "Disputed Evidence"
+            assert set(sgs["submitter_titles"]) == {"Ambry Genetics", "ClinGen"}
+
+            marfan = by_disease["MONDO:0007947"]
+            assert marfan["has_conflict"] is False
+            assert marfan["submitter_titles"] == ["Ambry Genetics"]
+
+            animal = by_disease["MONDO:0099998"]
+            assert animal["has_conflict"] is False
+
+            confl = svc.find_curations(has_conflict=True)
+            assert [r["disease_curie"] for r in confl["results"]] == ["MONDO:0008426"]
+
+            noconfl = svc.find_curations(has_conflict=False)
+            assert {r["disease_curie"] for r in noconfl["results"]} == {
+                "MONDO:0007947",
+                "MONDO:0099998",
+            }
+        finally:
+            repo.close()
+
+    def test_fbn1_shprintzen_goldberg_flagged_on_legacy_prebuilt_db(self, tmp_path: Path) -> None:
+        """Even against a prebuilt snapshot with stale has_conflict=0, live rules apply."""
+        db = self._build_fbn1_db(tmp_path)
+        conn = sqlite3.connect(db)
+        try:
+            conn.execute("UPDATE gene_disease SET has_conflict = 0")
+            conn.execute("UPDATE genes SET has_conflict = 0")
+            # Also insert an unknown-rank (NULL) row to verify SQL 3-valued logic.
+            conn.execute(
+                "INSERT INTO gene_disease (gene_curie, gene_symbol, disease_curie, disease_title, "
+                "n_submissions, n_submitters, consensus_classification, consensus_rank, "
+                "min_classification, min_rank, has_conflict) "
+                "VALUES ('HGNC:3603', 'FBN1', 'MONDO:0099997', 'unknown rank', 1, 1, "
+                "NULL, NULL, NULL, NULL, 0)"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        repo = GenCCRepository(db)
+        try:
+            svc = GenCCService(repo)
+            out = svc.get_gene_curations("FBN1")
+            assert out["gene"]["has_conflict"] is True
+            by_disease = {d["disease_curie"]: d for d in out["diseases"]}
+            assert by_disease["MONDO:0008426"]["has_conflict"] is True
+            assert by_disease["MONDO:0007947"]["has_conflict"] is False
+            assert by_disease["MONDO:0099998"]["has_conflict"] is False
+            assert by_disease["MONDO:0099997"]["has_conflict"] is False
+
+            hits, _ = repo.search_genes("FBN1", limit=5, offset=0)
+            assert hits[0].has_conflict is True
+
+            confl = svc.find_curations(has_conflict=True)
+            assert [r["disease_curie"] for r in confl["results"]] == ["MONDO:0008426"]
+
+            noconfl = svc.find_curations(has_conflict=False)
+            assert {r["disease_curie"] for r in noconfl["results"]} == {
+                "MONDO:0007947",
+                "MONDO:0099998",
+                "MONDO:0099997",
+            }
+        finally:
+            repo.close()
