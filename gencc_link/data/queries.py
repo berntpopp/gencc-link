@@ -19,7 +19,7 @@ from gencc_link.models import (
     SubmissionRecord,
     SubmitterAssertion,
 )
-from gencc_link.services.consensus import parse_pmids
+from gencc_link.services.consensus import has_classification_conflict, parse_pmids
 
 # Tokens for FTS5: keep alphanumerics; everything else is a separator. Tokens are
 # re-quoted before being handed to MATCH so they can never be read as operators.
@@ -99,6 +99,7 @@ def assertion_from_row(row: sqlite3.Row) -> GeneDiseaseAssertion:
     has no model field and is ignored.
     """
     submitters = [SubmitterAssertion(**entry) for entry in json_list(row["submitters_json"])]
+    classification_titles = json_list(row["classification_titles_json"])
     return GeneDiseaseAssertion(
         gene_curie=row["gene_curie"],
         gene_symbol=row["gene_symbol"],
@@ -111,8 +112,9 @@ def assertion_from_row(row: sqlite3.Row) -> GeneDiseaseAssertion:
         strongest_classification=row["consensus_classification"],
         consensus_rank=row["consensus_rank"],
         min_classification=row["min_classification"],
-        has_conflict=bool(row["has_conflict"]),
-        classification_titles=json_list(row["classification_titles_json"]),
+        has_conflict=bool(row["has_conflict"])
+        or has_classification_conflict(classification_titles),
+        classification_titles=classification_titles,
         moi_titles=json_list(row["moi_titles_json"]),
         submitter_titles=json_list(row["submitter_titles_json"]),
         pmids=json_list(row["pmids_json"]),

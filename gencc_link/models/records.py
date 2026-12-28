@@ -84,7 +84,11 @@ class GeneDiseaseAssertion(BaseModel):
     min_classification: str | None = None
     has_conflict: bool = Field(
         default=False,
-        description="True when supporting (>=Moderate) and against (<=Disputed) coexist",
+        description=(
+            "True when supporting (Definitive/Strong/Moderate/Supportive/Limited) and "
+            "against (Disputed/Refuted/No Known Disease Relationship) coexist; "
+            "Animal Model Only excluded"
+        ),
     )
     classification_titles: list[str] = Field(default_factory=list)
     moi_titles: list[str] = Field(default_factory=list)

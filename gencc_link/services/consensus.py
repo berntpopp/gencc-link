@@ -9,6 +9,7 @@ classification and flags disagreement.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -38,6 +39,12 @@ def parse_pmids(raw: str | None) -> list[str]:
         if cleaned.isdigit():
             out.append(cleaned)
     return list(dict.fromkeys(out))
+
+
+def has_classification_conflict(titles: Iterable[str]) -> bool:
+    """Return True when supporting and against classifications coexist."""
+    title_set = set(titles)
+    return bool((title_set & SUPPORTING_CLASSIFICATIONS) and (title_set & AGAINST_CLASSIFICATIONS))
 
 
 def _dedupe(values: list[str | None]) -> list[str]:
@@ -128,10 +135,7 @@ def aggregate_gene_disease(rows: list[dict[str, Any]]) -> Aggregate:
         agg.consensus_classification = _title_for_rank(submitters, agg.consensus_rank)
         agg.min_classification = _title_for_rank(submitters, agg.min_rank)
 
-    titles = set(agg.classification_titles)
-    agg.has_conflict = bool(
-        (titles & SUPPORTING_CLASSIFICATIONS) and (titles & AGAINST_CLASSIFICATIONS)
-    )
+    agg.has_conflict = has_classification_conflict(agg.classification_titles)
     return agg
 
 

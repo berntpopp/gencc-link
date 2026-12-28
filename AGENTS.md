@@ -98,6 +98,7 @@ adding more behavior. Grandfather only via `.loc-allowlist`.
 - Classification ranks (strong -> weak): Definitive, Strong, Moderate, Supportive,
   Limited, Disputed Evidence, Refuted Evidence, Animal Model Only, No Known
   Disease Relationship. A pair has a conflict when supporting (Definitive/Strong/
-  Moderate) and against (Disputed/Refuted/No Known Disease Relationship) coexist.
+  Moderate/Supportive/Limited) and against (Disputed/Refuted/No Known Disease
+  Relationship) coexist; Animal Model Only is excluded.
 - Standard test data: gene SKI / disease MONDO:0008426 (Shprintzen-Goldberg).
 - Research use only; not for clinical decision support.

@@ -94,7 +94,9 @@ CLASSIFICATION_ORDER: tuple[str, ...] = tuple(
 # exists when at least one submitter asserts *supporting* evidence while another
 # asserts *against*. "Animal Model Only" is deliberately excluded from both sides:
 # it is weak/orthogonal evidence, not a contradiction.
-SUPPORTING_CLASSIFICATIONS: frozenset[str] = frozenset({"Definitive", "Strong", "Moderate"})
+SUPPORTING_CLASSIFICATIONS: frozenset[str] = frozenset(
+    {"Definitive", "Strong", "Moderate", "Supportive", "Limited"}
+)
 AGAINST_CLASSIFICATIONS: frozenset[str] = frozenset(
     {"Disputed Evidence", "Refuted Evidence", "No Known Disease Relationship"}
 )

@@ -61,11 +61,17 @@ class TestBuildCapabilities:
         assert td["get_gene_disease_assertion"] == "standard"
         assert td["search_genes"] == "compact" and td["find_curations"] == "compact"
         cs = caps["conflict_semantics"]
-        assert set(cs["supporting"]) == {"Definitive", "Strong", "Moderate"}
+        assert set(cs["supporting"]) == {
+            "Definitive",
+            "Strong",
+            "Moderate",
+            "Supportive",
+            "Limited",
+        }
         assert "No Known Disease Relationship" in cs["against"]
         assert "Refuted Evidence" in cs["against"]
-        assert "Animal Model Only" in cs["excluded"]
-        assert "Supportive" in cs["excluded"] and "Limited" in cs["excluded"]
+        assert "Disputed Evidence" in cs["against"]
+        assert cs["excluded"] == ["Animal Model Only"]
         assert "ambiguous_query_example" in caps
 
     def test_capabilities_version_16_hex(self) -> None:

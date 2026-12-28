@@ -16,6 +16,34 @@ from __future__ import annotations
 
 import sqlite3
 
+from gencc_link.constants import (
+    AGAINST_CLASSIFICATIONS,
+    CLASSIFICATION_RANKS,
+    SUPPORTING_CLASSIFICATIONS,
+)
+
+_MIN_SUPPORTING_RANK = min(CLASSIFICATION_RANKS[t] for t in SUPPORTING_CLASSIFICATIONS)
+_MAX_AGAINST_RANK = max(CLASSIFICATION_RANKS[t] for t in AGAINST_CLASSIFICATIONS)
+_SUPPORTING_SORTED = tuple(sorted(SUPPORTING_CLASSIFICATIONS))
+_AGAINST_SORTED = tuple(sorted(AGAINST_CLASSIFICATIONS))
+
+
+def _conflict_predicate() -> tuple[str, list[object]]:
+    """SQL predicate evaluating live conflict semantics (handles prebuilt snapshots)."""
+    sup_ph = ",".join("?" for _ in _SUPPORTING_SORTED)
+    ag_ph = ",".join("?" for _ in _AGAINST_SORTED)
+    sql = (
+        "(gd.has_conflict = 1 OR ("
+        "gd.consensus_rank IS NOT NULL AND gd.min_rank IS NOT NULL "
+        "AND gd.consensus_rank >= ? AND gd.min_rank <= ? "
+        "AND EXISTS (SELECT 1 FROM submissions s WHERE s.gene_curie = gd.gene_curie "
+        f"AND s.disease_curie = gd.disease_curie AND s.classification_title IN ({sup_ph})) "
+        "AND EXISTS (SELECT 1 FROM submissions s WHERE s.gene_curie = gd.gene_curie "
+        f"AND s.disease_curie = gd.disease_curie AND s.classification_title IN ({ag_ph}))"
+        "))"
+    )
+    return sql, [_MIN_SUPPORTING_RANK, _MAX_AGAINST_RANK, *_SUPPORTING_SORTED, *_AGAINST_SORTED]
+
 
 def _submission_clauses(
     *,
@@ -144,8 +172,9 @@ def gene_disease_page(
         clauses.append("gd.disease_curie = ?")
         params.append(disease_curie)
     if has_conflict is not None:
-        clauses.append("gd.has_conflict = ?")
-        params.append(1 if has_conflict else 0)
+        pred_sql, pred_params = _conflict_predicate()
+        clauses.append(pred_sql if has_conflict else f"NOT {pred_sql}")
+        params.extend(pred_params)
 
     sub_clauses, sub_params = _submission_clauses(
         prefix="s.",

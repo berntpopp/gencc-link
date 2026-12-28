@@ -13,12 +13,18 @@ import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from gencc_link.constants import (
+    AGAINST_CLASSIFICATIONS,
+    CLASSIFICATION_RANKS,
+    SUPPORTING_CLASSIFICATIONS,
+)
 from gencc_link.data import find
 from gencc_link.data.pool import ReadOnlySqlitePool
 from gencc_link.data.queries import (
     assertion_from_row,
     disease_summary_from_row,
     gene_summary_from_row,
+    json_list,
     like_pattern,
     sanitize_fts_query,
     submission_from_row,
@@ -32,6 +38,7 @@ from gencc_link.models import (
     SubmissionRecord,
     SubmitterSummary,
 )
+from gencc_link.services.consensus import has_classification_conflict
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
@@ -39,6 +46,8 @@ if TYPE_CHECKING:
 _OMIM_PREFIX = "OMIM:"
 _MONDO_PREFIX = "MONDO:"
 _HGNC_PREFIX = "HGNC:"
+_MIN_SUPPORTING_RANK = min(CLASSIFICATION_RANKS[t] for t in SUPPORTING_CLASSIFICATIONS)
+_MAX_AGAINST_RANK = max(CLASSIFICATION_RANKS[t] for t in AGAINST_CLASSIFICATIONS)
 
 
 class GenCCRepository:
@@ -181,11 +190,28 @@ class GenCCRepository:
         )
         return [row["gene_curie"] for row in rows]
 
+    def _gene_has_live_conflict(self, gene_curie: str) -> bool:
+        """Evaluate live conflict semantics when a prebuilt snapshot has has_conflict=0."""
+        rows = self._pool.fetchall(
+            "SELECT classification_titles_json FROM gene_disease "
+            "WHERE gene_curie = ? AND consensus_rank >= ? AND min_rank <= ?",
+            (gene_curie, _MIN_SUPPORTING_RANK, _MAX_AGAINST_RANK),
+        )
+        return any(
+            has_classification_conflict(json_list(r["classification_titles_json"])) for r in rows
+        )
+
+    def _hydrate_gene_summary(self, row: sqlite3.Row) -> GeneSummary:
+        summary = gene_summary_from_row(row)
+        if not summary.has_conflict and self._gene_has_live_conflict(summary.gene_curie):
+            return summary.model_copy(update={"has_conflict": True})
+        return summary
+
     def _gene_summary(self, gene_curie: str) -> GeneSummary:
         """Load a single ``genes`` row and build a :class:`GeneSummary`."""
         row = self._pool.fetchone("SELECT * FROM genes WHERE gene_curie = ?", (gene_curie,))
         assert row is not None
-        return gene_summary_from_row(row)
+        return self._hydrate_gene_summary(row)
 
     def resolve_gene(self, identifier: str) -> GeneSummary | None:
         """Resolve an exact HGNC CURIE or gene symbol to a gene summary.
@@ -221,7 +247,7 @@ class GenCCRepository:
                 )
                 if len(prev) == 1:  # an ambiguous previous symbol is left to search
                     return self._gene_summary(prev[0]["gene_curie"])
-        return gene_summary_from_row(row) if row else None
+        return self._hydrate_gene_summary(row) if row else None
 
     # -- diseases ----------------------------------------------------------------
 

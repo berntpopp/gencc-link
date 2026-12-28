@@ -113,12 +113,15 @@ def register_gene_tools(mcp: FastMCP) -> None:
         tags={"gene"},
         description=(
             "Single-gene lookup: returns all GenCC gene-disease validity assertions "
-            "for ONE gene, grouped by disease, each with a consensus classification "
-            "across submitters and a conflict flag. Identify the gene with gene_symbol "
-            "(an approved symbol OR an HGNC CURIE). For several genes in one call use "
-            "get_genes_curations (plural). Widen response_mode for the "
-            "per-submitter breakdown. Page via the release-bound "
-            "truncated.next_cursor (surfaced as _meta.next_commands[0])."
+            "for ONE gene, grouped by disease, each with strongest_classification, "
+            "min_classification, submitter_titles, and has_conflict. has_conflict is "
+            "true when a supporting (Definitive/Strong/Moderate/Supportive/Limited) "
+            "and an against (Disputed/Refuted/No Known Disease Relationship) "
+            "classification coexist for a pair (Animal Model Only excluded). "
+            "Identify the gene with gene_symbol (an approved symbol OR an HGNC "
+            "CURIE). For several genes in one call use get_genes_curations (plural). "
+            "Widen response_mode for the per-submitter breakdown. Page via the "
+            "release-bound truncated.next_cursor (surfaced as _meta.next_commands[0])."
         ),
     )
     async def get_gene_curations(
@@ -161,10 +164,13 @@ def register_gene_tools(mcp: FastMCP) -> None:
         output_schema=None,
         tags={"gene", "batch"},
         description=(
-            "Multi-gene batch: returns the asserted diseases (consensus "
-            "classification + conflict flag) for a LIST of up to 20 gene symbols or "
+            "Multi-gene batch: returns the asserted diseases (strongest/min "
+            "classification + has_conflict) for a LIST of up to 20 gene symbols or "
             "HGNC ids in one call; for a single gene use get_gene_curations "
-            "(singular). "
+            "(singular). has_conflict is true when a supporting "
+            "(Definitive/Strong/Moderate/Supportive/Limited) and an against "
+            "(Disputed/Refuted/No Known Disease Relationship) classification coexist "
+            "for a pair (Animal Model Only excluded). "
             "Unresolvable inputs come back in `unresolved` and the call still "
             "succeeds. Each result block mirrors get_gene_curations (gene summary + "
             "consensus diseases). Use limit_per_gene to cap diseases per gene and "
