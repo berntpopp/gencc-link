@@ -30,8 +30,8 @@
   },
   "data": {
     "mode": "external-reference",
-    "release_tag": "data-gencc-1ee4befa8039c295",
-    "digest": "sha256:7f455a9f3374a3c908c4a33001e1c149a4e6798140169aaea91c722ffefc939e",
+    "release_tag": "data-gencc-320b2bd3b297d1f3",
+    "digest": "sha256:b2aec72c1cf33eb04a056fe2785a9af981685293702cc693cbb8fd6a6bb10373",
     "schema_compatibility": [
       "1"
     ],

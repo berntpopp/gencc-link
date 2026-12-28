@@ -24,9 +24,9 @@ _MUTABLE_TAGS = frozenset({"latest", "main", "master", "head", "stable", "curren
 # The one reviewed data release the init sidecar restores (a published
 # `data-gencc-*` release of this repository). Change it only in a reviewed PR,
 # together with container-release.json (tests/test_data_release_identity.py).
-DATA_RELEASE_TAG = "data-gencc-1ee4befa8039c295"
-DATA_COMPRESSED_SHA256 = "7f455a9f3374a3c908c4a33001e1c149a4e6798140169aaea91c722ffefc939e"
-DATA_EXPANDED_SHA256 = "1ee4befa8039c2953e1f6368ffe1638cf438b56c2ec8d496ca13fb0fb1d5a874"
+DATA_RELEASE_TAG = "data-gencc-320b2bd3b297d1f3"
+DATA_COMPRESSED_SHA256 = "b2aec72c1cf33eb04a056fe2785a9af981685293702cc693cbb8fd6a6bb10373"
+DATA_EXPANDED_SHA256 = "320b2bd3b297d1f3c3cb24525f4593eddbcf717ce9d09da3bd2692223f582675"
 
 
 class ImmutableDataRequirement(BaseModel):

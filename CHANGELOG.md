@@ -7,16 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.13.4] - 2026-12-23
+## [0.13.4] - 2026-12-28
 
 ### Fixed
 
+- Include `Limited` and `Supportive` in supporting conflict tiers so `has_conflict` flags pairs combining `Limited`/`Supportive` with `Disputed Evidence`/`Refuted Evidence`/`No Known Disease Relationship`, evaluated live against existing snapshots (#152, Fixes #133).
 - An OMIM id or disease title that covers several MONDO diseases (103 OMIM ids in the pinned release) returns `ambiguous_query` naming the candidates; it used to answer for one arbitrary disease and drop the others. In batches the item is listed in `unresolved` with reason `ambiguous`.
 - An `offset` beyond SQLite's integer range is an empty page instead of `internal`.
 - A failed or interrupted build no longer leaves the download validators behind, which made later refreshes report the old database as up to date; a missing local export is downloaded again.
 
 ### Changed
 
+- Pin attested data release `data-gencc-320b2bd3b297d1f3` (GenCC export of 2026-12-20: 31,860 submissions, 6,138 genes, 8,447 diseases, 19 submitters; `gencc.sqlite.gz` sha256 `b2aec72c1cf33eb04a056fe2785a9af981685293702cc693cbb8fd6a6bb10373`).
+- Adopt Deploy Contract Standard v1 in `docker/docker-compose.npm.yml` (literal `name: gencc-link`, `GF_IMAGE` with `GENCC_LINK_IMAGE` fallback, explicit `gencc-data` volume name, registry subnet `10.251.2.0/28`).
 - Adopt `genefoundry-core` v0.2.1, refresh the dependency lock, and bump codeql-action to v4.39.7.
 
 ## [0.13.3] - 2026-12-03
